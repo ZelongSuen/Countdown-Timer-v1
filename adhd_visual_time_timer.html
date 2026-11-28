@@ -1,0 +1,943 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="theme-color" content="#000000" />
+  <title>Time Visualizer · Focus & Macro Passage</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <style>
+    @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600;700&display=swap');
+
+    :root {
+      --bg-black: #000000;
+      --card-bg: #080808;
+      --border-muted: #222222;
+      --border-subtle: #333333;
+      --text-primary: #ffffff;
+      --text-secondary: #999999;
+      --text-muted: #555555;
+    }
+
+    * {
+      box-sizing: border-box;
+      -webkit-tap-highlight-color: transparent;
+      user-select: none;
+    }
+
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      min-height: 100%;
+      background-color: var(--bg-black);
+      color: var(--text-primary);
+      font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+      overflow-x: hidden;
+    }
+
+    body {
+      padding-top: max(12px, env(safe-area-inset-top));
+      padding-bottom: max(20px, env(safe-area-inset-bottom));
+      padding-left: env(safe-area-inset-left);
+      padding-right: env(safe-area-inset-right);
+    }
+
+    .mono {
+      font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-variant-numeric: tabular-nums;
+    }
+
+    .btn-tactile {
+      transition: transform 0.08s ease, background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+    }
+    .btn-tactile:active {
+      transform: scale(0.97);
+    }
+
+    .modal-backdrop {
+      background: rgba(0, 0, 0, 0.88);
+      backdrop-filter: blur(6px);
+    }
+
+    /* Subtle pulse for active completion state without jarring colors */
+    @keyframes subtleCompletionPulse {
+      0%, 100% { border-color: #ffffff; }
+      50% { border-color: #444444; }
+    }
+    .pulse-complete {
+      animation: subtleCompletionPulse 2s infinite ease-in-out;
+    }
+
+    input[type="number"]::-webkit-inner-spin-button,
+    input[type="number"]::-webkit-outer-spin-button {
+      -webkit-appearance: none;
+      margin: 0;
+    }
+    input[type="number"] {
+      -moz-appearance: textfield;
+    }
+  </style>
+</head>
+<body class="max-w-md mx-auto px-4 flex flex-col gap-4">
+
+  <!-- TOP HEADER BAR: Real-Time Clock, Wake Lock Toggle & Pure Spatial Toggle -->
+  <header class="flex items-center justify-between py-2 border-b border-[#222222]">
+    <!-- Live Digital Clock & Date -->
+    <div class="flex flex-col">
+      <div id="liveClock" class="mono text-xl font-bold tracking-tight text-white leading-none">
+        00:00:00
+      </div>
+      <div id="liveDate" class="mono text-[11px] font-medium tracking-widest uppercase text-[#888888] mt-1">
+        FRI · NOV 27
+      </div>
+    </div>
+
+    <!-- Utility Controls -->
+    <div class="flex items-center gap-2">
+      <!-- Keep Awake Toggle -->
+      <button
+        id="wakeLockBtn"
+        type="button"
+        class="btn-tactile flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-[11px] font-semibold tracking-wider uppercase border border-[#2a2a2a] bg-[#0a0a0a] text-[#888888]"
+        title="Prevent screen from sleeping while placed on desk stand"
+      >
+        <span id="wakeDot" class="w-1.5 h-1.5 rounded-full bg-[#444444]"></span>
+        <span>KEEP AWAKE</span>
+      </button>
+
+      <!-- Hide/Show Digits Toggle -->
+      <button
+        id="toggleDigitsBtn"
+        type="button"
+        class="btn-tactile px-2.5 py-1.5 rounded-lg text-[11px] font-semibold tracking-wider uppercase border border-[#2a2a2a] bg-[#0a0a0a] text-neutral-300 hover:border-neutral-500"
+      >
+        HIDE DIGITS
+      </button>
+    </div>
+  </header>
+
+  <!-- ===================================================================== -->
+  <!-- SECTION 1: FOCUS TIMER (Active Session)                               -->
+  <!-- ===================================================================== -->
+  <section id="focusSection" class="bg-[#080808] border border-[#222222] rounded-2xl p-4 flex flex-col items-center">
+    <div class="w-full flex items-center justify-between mb-2">
+      <span class="mono text-[11px] font-semibold tracking-widest uppercase text-[#777777]">
+        01 · FOCUS SESSION
+      </span>
+      <span id="sessionStateTag" class="mono text-[11px] text-[#777777] uppercase">
+        READY
+      </span>
+    </div>
+
+    <!-- Circular SVG Sector Dial -->
+    <div class="relative w-full max-w-[236px] aspect-square flex items-center justify-center my-1">
+      <svg id="timerSvg" viewBox="0 0 260 260" class="w-full h-full overflow-visible">
+        <!-- Outer Reference Circle -->
+        <circle cx="130" cy="130" r="118" fill="#000000" stroke="#262626" stroke-width="1.5" />
+
+        <!-- 60 Radial Minute Ticks -->
+        <g id="dialTicks"></g>
+
+        <!-- Solid White Remaining Time Wedge (Shrinks clockwise smoothly) -->
+        <path id="sectorPath" d="" fill="#ffffff" />
+
+        <!-- Center Hub Anchor -->
+        <circle cx="130" cy="130" r="6" fill="#000000" stroke="#444444" stroke-width="1.5" />
+      </svg>
+    </div>
+
+    <!-- Crisp Digital Readout (Hidden when HIDE DIGITS is active) -->
+    <div id="digitalWrapper" class="mt-2 text-center h-10 flex items-center justify-center">
+      <div id="digitalDisplay" class="mono text-3xl font-bold tracking-tight text-white">
+        25:00
+      </div>
+    </div>
+
+    <!-- Presets & Custom Minute Input -->
+    <div class="w-full mt-3 flex items-center justify-between gap-1.5">
+      <button type="button" data-mins="15" class="preset-btn btn-tactile flex-1 py-2 rounded-xl text-xs mono font-semibold border border-[#222222] bg-black text-neutral-300">
+        15m
+      </button>
+      <button type="button" data-mins="25" class="preset-btn btn-tactile flex-1 py-2 rounded-xl text-xs mono font-semibold border border-white bg-white text-black">
+        25m
+      </button>
+      <button type="button" data-mins="45" class="preset-btn btn-tactile flex-1 py-2 rounded-xl text-xs mono font-semibold border border-[#222222] bg-black text-neutral-300">
+        45m
+      </button>
+      <button type="button" data-mins="60" class="preset-btn btn-tactile flex-1 py-2 rounded-xl text-xs mono font-semibold border border-[#222222] bg-black text-neutral-300">
+        60m
+      </button>
+
+      <!-- Custom Minutes Input with - / + Stepper -->
+      <div class="flex items-center border border-[#222222] bg-black rounded-xl px-1.5 py-1">
+        <button id="decCustomBtn" type="button" class="btn-tactile px-1.5 text-neutral-400 hover:text-white mono text-sm" aria-label="Decrease minutes">-</button>
+        <input
+          id="customMinutesInput"
+          type="number"
+          min="1"
+          max="180"
+          placeholder="MIN"
+          aria-label="Custom minutes"
+          class="mono w-10 bg-transparent text-xs text-white placeholder-[#555555] text-center focus:outline-none"
+        />
+        <button id="incCustomBtn" type="button" class="btn-tactile px-1.5 text-neutral-400 hover:text-white mono text-sm" aria-label="Increase minutes">+</button>
+      </div>
+    </div>
+
+    <!-- Primary Controls: Start/Pause & Reset -->
+    <div class="w-full grid grid-cols-3 gap-2.5 mt-3">
+      <button
+        id="startPauseBtn"
+        type="button"
+        class="col-span-2 btn-tactile py-3.5 rounded-xl bg-white text-black font-bold text-sm tracking-wider uppercase"
+      >
+        START
+      </button>
+      <button
+        id="resetBtn"
+        type="button"
+        class="col-span-1 btn-tactile py-3.5 rounded-xl border border-[#2a2a2a] bg-black text-neutral-300 font-semibold text-sm tracking-wider uppercase hover:border-neutral-500 hover:text-white"
+      >
+        RESET
+      </button>
+    </div>
+  </section>
+
+  <!-- ===================================================================== -->
+  <!-- SECTION 2: MACRO TIME PASSAGE (Today, Week & Month White Blocks)      -->
+  <!-- ===================================================================== -->
+  <section class="bg-[#080808] border border-[#222222] rounded-2xl p-4 flex flex-col gap-5">
+    <div class="flex items-center justify-between">
+      <span class="mono text-[11px] font-semibold tracking-widest uppercase text-[#777777]">
+        02 · MACRO TIME PASSAGE
+      </span>
+      <button
+        id="openSettingsBtn"
+        type="button"
+        class="btn-tactile flex items-center gap-1 px-2 py-1 rounded-lg border border-[#222222] bg-black text-[11px] mono text-neutral-400 hover:text-white hover:border-neutral-500"
+        aria-label="Configure Waking Hours"
+      >
+        <span id="wakingWindowBadge">08:00–24:00</span>
+        <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24">
+          <path stroke-linecap="round" stroke-linejoin="round" d="M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 002.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0 001.065 2.572c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 00-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0 00-2.572 1.065c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0 00-2.573-1.066c-1.543.94-3.31-.826-2.37-2.37a1.724 1.724 0 00-1.065-2.572c-1.756-.426-1.756-2.924 0-3.35a1.724 1.724 0 001.066-2.573c-.94-1.543.826-3.31 2.37-2.37.996.608 2.296.07 2.572-1.065z" />
+          <path stroke-linecap="round" stroke-linejoin="round" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z" />
+        </svg>
+      </button>
+    </div>
+
+    <!-- 1. ENLARGED TODAY'S WAKING PROGRESS BAR -->
+    <div class="flex flex-col gap-2">
+      <div class="flex items-baseline justify-between">
+        <span class="text-xs font-bold tracking-wider uppercase text-white">
+          TODAY'S WAKING PROGRESS
+        </span>
+        <span id="wakingStatsText" class="mono text-xs font-semibold text-neutral-300">
+          --h --m LEFT · --.-% ELAPSED
+        </span>
+      </div>
+
+      <!-- Thick 40px Spatial Progress Bar -->
+      <div class="relative w-full h-10 bg-black rounded-xl border border-[#333333] p-1 overflow-hidden">
+        <div
+          id="dayProgressFill"
+          class="h-full bg-white rounded-lg transition-none"
+          style="width: 0%;"
+        ></div>
+        <!-- Subtle Quarter Hour Markers inside the bar for spatial scale -->
+        <div class="absolute inset-0 pointer-events-none flex justify-between px-[25%]">
+          <span class="w-px h-full bg-[#333333]/50"></span>
+          <span class="w-px h-full bg-[#333333]/50"></span>
+          <span class="w-px h-full bg-[#333333]/50"></span>
+        </div>
+      </div>
+    </div>
+
+    <!-- 2. WEEK & MONTH WHITE BLOCK GRIDS -->
+    <div class="grid grid-cols-1 gap-4 pt-1 border-t border-[#1c1c1c]">
+      <!-- THIS WEEK (7 Square White Blocks: Mon - Sun) -->
+      <div class="bg-black border border-[#222222] rounded-xl p-3.5">
+        <div class="flex items-baseline justify-between mb-2.5">
+          <span class="text-xs font-bold tracking-wider uppercase text-white">
+            THIS WEEK
+          </span>
+          <span id="weekSummaryLabel" class="mono text-[11px] font-medium text-[#888888]">
+            DAY 1 OF 7 · 6 DAYS LEFT
+          </span>
+        </div>
+
+        <!-- 7 Blocks Container -->
+        <div id="weekBlocksGrid" class="grid grid-cols-7 gap-2"></div>
+      </div>
+
+      <!-- THIS MONTH (28-31 Square White Blocks) -->
+      <div class="bg-black border border-[#222222] rounded-xl p-3.5">
+        <div class="flex items-baseline justify-between mb-2.5">
+          <span class="text-xs font-bold tracking-wider uppercase text-white">
+            THIS MONTH
+          </span>
+          <span id="monthSummaryLabel" class="mono text-[11px] font-medium text-[#888888]">
+            NOV · DAY 1 OF 30 · 29 DAYS LEFT
+          </span>
+        </div>
+
+        <!-- Dynamic Calendar Month Blocks Container -->
+        <div id="monthBlocksGrid" class="grid grid-cols-7 gap-1.5"></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- Completion Banner (Subtle, Non-intrusive, Zero alert()) -->
+  <div id="completeBanner" class="fixed bottom-5 left-1/2 -translate-x-1/2 z-40 hidden w-[92%] max-w-md bg-[#111111] border border-white rounded-2xl px-4 py-3.5 shadow-2xl flex items-center justify-between">
+    <div>
+      <div class="mono text-xs font-bold tracking-wider uppercase text-white">SESSION COMPLETE</div>
+      <div class="text-xs text-[#999999] mt-0.5">Take a short breather or start your next block.</div>
+    </div>
+    <button id="dismissBannerBtn" type="button" class="px-3.5 py-2 rounded-xl bg-white text-black mono text-xs font-bold uppercase btn-tactile">
+      DISMISS
+    </button>
+  </div>
+
+  <!-- Settings Modal: Customize Wake Hour & Sleep Hour -->
+  <div id="settingsModal" class="fixed inset-0 z-50 hidden items-center justify-center p-4 modal-backdrop">
+    <div class="w-full max-w-sm bg-[#0a0a0a] border border-[#333333] rounded-2xl p-5 text-white">
+      <div class="flex items-center justify-between pb-3 border-b border-[#222222]">
+        <h2 class="mono text-xs font-bold tracking-widest uppercase text-white">
+          WAKING HOURS SETTINGS
+        </h2>
+        <button id="closeSettingsBtn" type="button" class="text-[#888888] hover:text-white p-1 mono text-sm">
+          ✕
+        </button>
+      </div>
+
+      <div class="space-y-4 mt-4 text-sm">
+        <div class="flex items-center justify-between">
+          <div>
+            <div class="font-medium text-white">Wake Hour</div>
+            <div class="text-xs text-[#777777]">Start of waking day (default 08:00)</div>
+          </div>
+          <select id="wakeStartSelect" class="mono bg-black border border-[#333333] rounded-lg px-3 py-1.5 text-white text-xs focus:outline-none focus:border-white"></select>
+        </div>
+
+        <div class="flex items-center justify-between">
+          <div>
+            <div class="font-medium text-white">Sleep Hour</div>
+            <div class="text-xs text-[#777777]">End of waking day (default 24:00)</div>
+          </div>
+          <select id="wakeEndSelect" class="mono bg-black border border-[#333333] rounded-lg px-3 py-1.5 text-white text-xs focus:outline-none focus:border-white"></select>
+        </div>
+
+        <div class="pt-3 border-t border-[#222222] flex items-center justify-between">
+          <span class="text-xs text-[#888888]">Test completion chime & vibration</span>
+          <button id="testChimeBtn" type="button" class="btn-tactile px-3 py-1.5 rounded-lg border border-[#333333] bg-black mono text-[11px] uppercase text-white hover:border-white">
+            TEST ALERT
+          </button>
+        </div>
+      </div>
+
+      <button
+        id="saveSettingsBtn"
+        type="button"
+        class="mt-6 w-full py-3 rounded-xl bg-white text-black mono font-bold text-xs tracking-wider uppercase btn-tactile"
+      >
+        SAVE CONFIGURATION
+      </button>
+    </div>
+  </div>
+
+  <script>
+    (function () {
+      // --- Persistent Preferences ---
+      const STORAGE_KEY = 'adhd_time_visualizer_en_v2';
+      const defaultPrefs = {
+        wakeStartHour: 8,
+        wakeEndHour: 24,
+        hideDigits: false,
+        lastDurationMins: 25,
+        autoWakeLock: true
+      };
+
+      let prefs = loadPrefs();
+      let totalSeconds = prefs.lastDurationMins * 60;
+      let remainingSeconds = totalSeconds;
+      let isRunning = false;
+      let endTimestamp = null;
+      let wakeLock = null;
+      let wakeLockDesired = prefs.autoWakeLock;
+      let audioCtx = null;
+
+      // Track last rendered day key so week/month grids rebuild cleanly at midnight
+      let lastRenderedDateKey = '';
+
+      // --- DOM References ---
+      const liveClockEl = document.getElementById('liveClock');
+      const liveDateEl = document.getElementById('liveDate');
+      const wakeLockBtn = document.getElementById('wakeLockBtn');
+      const wakeDot = document.getElementById('wakeDot');
+      const toggleDigitsBtn = document.getElementById('toggleDigitsBtn');
+
+      const focusSection = document.getElementById('focusSection');
+      const sessionStateTag = document.getElementById('sessionStateTag');
+      const dialTicksGroup = document.getElementById('dialTicks');
+      const sectorPath = document.getElementById('sectorPath');
+      const digitalDisplay = document.getElementById('digitalDisplay');
+      const presetBtns = document.querySelectorAll('.preset-btn');
+      const customMinutesInput = document.getElementById('customMinutesInput');
+      const decCustomBtn = document.getElementById('decCustomBtn');
+      const incCustomBtn = document.getElementById('incCustomBtn');
+      const startPauseBtn = document.getElementById('startPauseBtn');
+      const resetBtn = document.getElementById('resetBtn');
+
+      const wakingWindowBadge = document.getElementById('wakingWindowBadge');
+      const wakingStatsText = document.getElementById('wakingStatsText');
+      const dayProgressFill = document.getElementById('dayProgressFill');
+      const weekSummaryLabel = document.getElementById('weekSummaryLabel');
+      const weekBlocksGrid = document.getElementById('weekBlocksGrid');
+      const monthSummaryLabel = document.getElementById('monthSummaryLabel');
+      const monthBlocksGrid = document.getElementById('monthBlocksGrid');
+
+      const completeBanner = document.getElementById('completeBanner');
+      const dismissBannerBtn = document.getElementById('dismissBannerBtn');
+
+      const settingsModal = document.getElementById('settingsModal');
+      const openSettingsBtn = document.getElementById('openSettingsBtn');
+      const closeSettingsBtn = document.getElementById('closeSettingsBtn');
+      const saveSettingsBtn = document.getElementById('saveSettingsBtn');
+      const wakeStartSelect = document.getElementById('wakeStartSelect');
+      const wakeEndSelect = document.getElementById('wakeEndSelect');
+      const testChimeBtn = document.getElementById('testChimeBtn');
+
+      const DAYS_SHORT = ['SUN', 'MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT'];
+      const WEEK_LABELS = ['MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT', 'SUN'];
+      const MONTHS_SHORT = ['JAN', 'FEB', 'MAR', 'APR', 'MAY', 'JUN', 'JUL', 'AUG', 'SEP', 'OCT', 'NOV', 'DEC'];
+
+      // --- Storage Helpers ---
+      function loadPrefs() {
+        try {
+          const saved = localStorage.getItem(STORAGE_KEY);
+          return saved ? { ...defaultPrefs, ...JSON.parse(saved) } : { ...defaultPrefs };
+        } catch (e) {
+          return { ...defaultPrefs };
+        }
+      }
+
+      function savePrefs() {
+        try {
+          localStorage.setItem(STORAGE_KEY, JSON.stringify(prefs));
+        } catch (e) {}
+      }
+
+      // --- Build 60 Radial Dial Ticks ---
+      function buildDialTicks() {
+        const cx = 130;
+        const cy = 130;
+        const outerR = 114;
+        let html = '';
+
+        for (let i = 0; i < 60; i++) {
+          const rad = ((i * 6 - 90) * Math.PI) / 180;
+          const isMajor = i % 5 === 0;
+          const innerR = isMajor ? 104 : 109;
+          const strokeWidth = isMajor ? 1.8 : 1;
+          const strokeColor = isMajor ? '#666666' : '#2a2a2a';
+
+          const x1 = cx + innerR * Math.cos(rad);
+          const y1 = cy + innerR * Math.sin(rad);
+          const x2 = cx + outerR * Math.cos(rad);
+          const y2 = cy + outerR * Math.sin(rad);
+
+          html += `<line x1="${x1.toFixed(2)}" y1="${y1.toFixed(2)}" x2="${x2.toFixed(2)}" y2="${y2.toFixed(2)}" stroke="${strokeColor}" stroke-width="${strokeWidth}" stroke-linecap="round" />`;
+        }
+        dialTicksGroup.innerHTML = html;
+      }
+
+      // --- Render SVG Pie Sector (Shrinks clockwise as time elapses) ---
+      function renderSector(remSecs) {
+        const cx = 130;
+        const cy = 130;
+        const r = 100;
+
+        if (remSecs <= 0) {
+          sectorPath.setAttribute('d', '');
+          return;
+        }
+
+        // Standard Time Timer scale: 60 minutes = full 360° circle (or scales up if > 60m)
+        const scaleSeconds = Math.max(3600, totalSeconds);
+        const fraction = Math.min(1, Math.max(0, remSecs / scaleSeconds));
+        const angleDeg = fraction * 360;
+
+        if (angleDeg >= 359.95) {
+          const d = [
+            `M ${cx} ${cy - r}`,
+            `A ${r} ${r} 0 1 1 ${cx} ${cy + r}`,
+            `A ${r} ${r} 0 1 1 ${cx} ${cy - r}`,
+            'Z'
+          ].join(' ');
+          sectorPath.setAttribute('d', d);
+          return;
+        }
+
+        const startRad = (-90 * Math.PI) / 180;
+        const endRad = ((-90 + angleDeg) * Math.PI) / 180;
+
+        const x1 = cx + r * Math.cos(startRad);
+        const y1 = cy + r * Math.sin(startRad);
+        const x2 = cx + r * Math.cos(endRad);
+        const y2 = cy + r * Math.sin(endRad);
+
+        const largeArcFlag = angleDeg > 180 ? 1 : 0;
+
+        const d = [
+          `M ${cx} ${cy}`,
+          `L ${x1.toFixed(2)} ${y1.toFixed(2)}`,
+          `A ${r} ${r} 0 ${largeArcFlag} 1 ${x2.toFixed(2)} ${y2.toFixed(2)}`,
+          'Z'
+        ].join(' ');
+
+        sectorPath.setAttribute('d', d);
+      }
+
+      function formatCountdown(secs) {
+        const clamped = Math.max(0, Math.ceil(secs));
+        const m = Math.floor(clamped / 60);
+        const s = clamped % 60;
+        return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+      }
+
+      function updateFocusUI() {
+        renderSector(remainingSeconds);
+        digitalDisplay.textContent = formatCountdown(remainingSeconds);
+        digitalDisplay.style.visibility = prefs.hideDigits ? 'hidden' : 'visible';
+        toggleDigitsBtn.textContent = prefs.hideDigits ? 'SHOW DIGITS' : 'HIDE DIGITS';
+
+        if (isRunning) {
+          startPauseBtn.textContent = 'PAUSE';
+          startPauseBtn.classList.remove('bg-white', 'text-black');
+          startPauseBtn.classList.add('bg-[#141414]', 'text-white', 'border', 'border-[#444444]');
+          sessionStateTag.textContent = 'ACTIVE';
+          sessionStateTag.classList.add('text-white');
+        } else {
+          startPauseBtn.textContent = remainingSeconds < totalSeconds && remainingSeconds > 0 ? 'RESUME' : 'START';
+          startPauseBtn.classList.remove('bg-[#141414]', 'text-white', 'border', 'border-[#444444]');
+          startPauseBtn.classList.add('bg-white', 'text-black');
+          sessionStateTag.classList.remove('text-white');
+          sessionStateTag.textContent = remainingSeconds === 0 ? 'COMPLETE' : (remainingSeconds < totalSeconds ? 'PAUSED' : 'READY');
+        }
+      }
+
+      function updatePresetHighlight(mins) {
+        presetBtns.forEach((btn) => {
+          const btnMins = Number(btn.dataset.mins);
+          if (btnMins === mins) {
+            btn.classList.remove('border-[#222222]', 'bg-black', 'text-neutral-300');
+            btn.classList.add('border-white', 'bg-white', 'text-black');
+          } else {
+            btn.classList.remove('border-white', 'bg-white', 'text-black');
+            btn.classList.add('border-[#222222]', 'bg-black', 'text-neutral-300');
+          }
+        });
+      }
+
+      function setDurationMinutes(mins) {
+        const valid = Math.max(1, Math.min(180, Math.round(mins)));
+        isRunning = false;
+        totalSeconds = valid * 60;
+        remainingSeconds = totalSeconds;
+        prefs.lastDurationMins = valid;
+        savePrefs();
+        updatePresetHighlight(valid);
+        focusSection.classList.remove('pulse-complete');
+        completeBanner.classList.add('hidden');
+        updateFocusUI();
+      }
+
+      function startTimer() {
+        if (remainingSeconds <= 0) {
+          remainingSeconds = totalSeconds;
+        }
+        initAudioContext();
+        focusSection.classList.remove('pulse-complete');
+        completeBanner.classList.add('hidden');
+
+        isRunning = true;
+        endTimestamp = Date.now() + remainingSeconds * 1000;
+        if (wakeLockDesired) {
+          requestWakeLock();
+        }
+        updateFocusUI();
+      }
+
+      function pauseTimer() {
+        isRunning = false;
+        updateFocusUI();
+      }
+
+      function resetTimer() {
+        isRunning = false;
+        remainingSeconds = totalSeconds;
+        focusSection.classList.remove('pulse-complete');
+        completeBanner.classList.add('hidden');
+        updateFocusUI();
+      }
+
+      // --- Screen Wake Lock API ---
+      function updateWakeLockUI(active) {
+        if (active) {
+          wakeLockBtn.classList.remove('border-[#2a2a2a]', 'text-[#888888]');
+          wakeLockBtn.classList.add('border-white', 'text-white');
+          wakeDot.classList.remove('bg-[#444444]');
+          wakeDot.classList.add('bg-white');
+        } else {
+          wakeLockBtn.classList.remove('border-white', 'text-white');
+          wakeLockBtn.classList.add('border-[#2a2a2a]', 'text-[#888888]');
+          wakeDot.classList.remove('bg-white');
+          wakeDot.classList.add('bg-[#444444]');
+        }
+      }
+
+      async function requestWakeLock() {
+        if (!('wakeLock' in navigator)) {
+          updateWakeLockUI(false);
+          return;
+        }
+        try {
+          wakeLock = await navigator.wakeLock.request('screen');
+          updateWakeLockUI(true);
+          wakeLock.addEventListener('release', () => {
+            wakeLock = null;
+            updateWakeLockUI(false);
+          });
+        } catch (err) {
+          updateWakeLockUI(false);
+        }
+      }
+
+      async function releaseWakeLock() {
+        if (wakeLock) {
+          try {
+            await wakeLock.release();
+          } catch (e) {}
+          wakeLock = null;
+        }
+        updateWakeLockUI(false);
+      }
+
+      wakeLockBtn.addEventListener('click', () => {
+        wakeLockDesired = !wakeLockDesired;
+        prefs.autoWakeLock = wakeLockDesired;
+        savePrefs();
+        if (wakeLockDesired) {
+          requestWakeLock();
+        } else {
+          releaseWakeLock();
+        }
+      });
+
+      document.addEventListener('visibilitychange', () => {
+        if (document.visibilityState === 'visible' && wakeLockDesired) {
+          requestWakeLock();
+        }
+      });
+
+      // --- Gentle Web Audio Chime & Vibration ---
+      function initAudioContext() {
+        if (!audioCtx) {
+          const Ctx = window.AudioContext || window.webkitAudioContext;
+          if (Ctx) audioCtx = new Ctx();
+        }
+        if (audioCtx && audioCtx.state === 'suspended') {
+          audioCtx.resume();
+        }
+      }
+
+      function playGentleChime() {
+        try {
+          initAudioContext();
+          if (!audioCtx) return;
+          const now = audioCtx.currentTime;
+          const freqs = [523.25, 659.25, 783.99]; // C5 - E5 - G5 soft triad
+          freqs.forEach((f, i) => {
+            const osc = audioCtx.createOscillator();
+            const gain = audioCtx.createGain();
+            osc.type = 'sine';
+            osc.frequency.setValueAtTime(f, now + i * 0.22);
+
+            gain.gain.setValueAtTime(0.0001, now + i * 0.22);
+            gain.gain.exponentialRampToValueAtTime(0.15, now + i * 0.22 + 0.05);
+            gain.gain.exponentialRampToValueAtTime(0.0001, now + i * 0.22 + 1.5);
+
+            osc.connect(gain);
+            gain.connect(audioCtx.destination);
+            osc.start(now + i * 0.22);
+            osc.stop(now + i * 0.22 + 1.6);
+          });
+        } catch (e) {}
+      }
+
+      function handleTimerComplete() {
+        playGentleChime();
+        if ('vibrate' in navigator) {
+          navigator.vibrate([180, 100, 180, 100, 300]);
+        }
+        focusSection.classList.add('pulse-complete');
+        completeBanner.classList.remove('hidden');
+      }
+
+      // --- Real-Time Clock & Macro Time Passage (Day, Week, Month) ---
+      function buildMacroGridsIfNeeded(now) {
+        const year = now.getFullYear();
+        const month = now.getMonth();
+        const date = now.getDate();
+        const dateKey = `${year}-${month}-${date}`;
+
+        if (dateKey === lastRenderedDateKey) return;
+        lastRenderedDateKey = dateKey;
+
+        // 1. Build 7 Week Square Blocks (Mon = 0 .. Sun = 6)
+        const jsDay = now.getDay(); // 0 = Sun, 1 = Mon ... 6 = Sat
+        const monIndex = jsDay === 0 ? 6 : jsDay - 1;
+        const daysLeftInWeek = 6 - monIndex;
+
+        weekSummaryLabel.textContent = `DAY ${monIndex + 1} OF 7 · ${daysLeftInWeek} ${daysLeftInWeek === 1 ? 'DAY' : 'DAYS'} LEFT`;
+
+        let weekHtml = '';
+        for (let i = 0; i < 7; i++) {
+          const isPast = i < monIndex;
+          const isToday = i === monIndex;
+          const borderClass = isPast || isToday ? 'border-white' : 'border-[#333333]';
+          const bgClass = isPast ? 'bg-white' : 'bg-black';
+
+          weekHtml += `
+            <div class="flex flex-col items-center gap-1">
+              <div class="relative w-full aspect-square rounded-md border ${borderClass} ${bgClass} overflow-hidden">
+                ${isToday ? '<div id="weekTodayFill" class="absolute bottom-0 left-0 right-0 bg-white" style="height: 0%;"></div>' : ''}
+              </div>
+              <span class="mono text-[9px] ${isToday ? 'text-white font-bold' : 'text-[#555555]'}">${WEEK_LABELS[i]}</span>
+            </div>
+          `;
+        }
+        weekBlocksGrid.innerHTML = weekHtml;
+
+        // 2. Build Month Square Blocks (28 to 31 days)
+        const daysInMonth = new Date(year, month + 1, 0).getDate();
+        const daysLeftInMonth = daysInMonth - date;
+        const monthName = MONTHS_SHORT[month];
+
+        monthSummaryLabel.textContent = `${monthName} · DAY ${date} OF ${daysInMonth} · ${daysLeftInMonth} ${daysLeftInMonth === 1 ? 'DAY' : 'DAYS'} LEFT`;
+
+        let monthHtml = '';
+        for (let d = 1; d <= daysInMonth; d++) {
+          const isPast = d < date;
+          const isToday = d === date;
+          const borderClass = isPast || isToday ? 'border-white' : 'border-[#333333]';
+          const bgClass = isPast ? 'bg-white' : 'bg-black';
+
+          monthHtml += `
+            <div
+              class="relative w-full aspect-square rounded-[4px] border ${borderClass} ${bgClass} overflow-hidden flex items-center justify-center"
+              title="${monthName} ${d}"
+            >
+              ${isToday ? '<div id="monthTodayFill" class="absolute bottom-0 left-0 right-0 bg-white" style="height: 0%;"></div>' : ''}
+              <span class="relative z-10 mono text-[8px] leading-none ${isPast ? 'text-black font-bold' : (isToday ? 'text-[#888888] font-bold mix-blend-difference' : 'text-[#444444]')}">${d}</span>
+            </div>
+          `;
+        }
+        monthBlocksGrid.innerHTML = monthHtml;
+      }
+
+      function updateMacroRealtime(now) {
+        buildMacroGridsIfNeeded(now);
+
+        // 1. Live Header Clock & Date
+        const hh = String(now.getHours()).padStart(2, '0');
+        const mm = String(now.getMinutes()).padStart(2, '0');
+        const ss = String(now.getSeconds()).padStart(2, '0');
+        liveClockEl.textContent = `${hh}:${mm}:${ss}`;
+
+        const dayStr = DAYS_SHORT[now.getDay()];
+        const monStr = MONTHS_SHORT[now.getMonth()];
+        liveDateEl.textContent = `${dayStr} · ${monStr} ${now.getDate()}`;
+
+        // 2. Real-time fraction of 24-hour calendar day (for today's block fill in Week & Month grids)
+        const secondsSinceMidnight = now.getHours() * 3600 + now.getMinutes() * 60 + now.getSeconds() + now.getMilliseconds() / 1000;
+        const dayFractionPct = Math.min(100, Math.max(0, (secondsSinceMidnight / 86400) * 100));
+
+        const weekTodayFill = document.getElementById('weekTodayFill');
+        const monthTodayFill = document.getElementById('monthTodayFill');
+        if (weekTodayFill) weekTodayFill.style.height = `${dayFractionPct.toFixed(2)}%`;
+        if (monthTodayFill) monthTodayFill.style.height = `${dayFractionPct.toFixed(2)}%`;
+
+        // 3. Real-time Waking Progress Bar
+        const startLabel = `${String(prefs.wakeStartHour).padStart(2, '0')}:00`;
+        const endLabel = prefs.wakeEndHour === 24 ? '24:00' : `${String(prefs.wakeEndHour).padStart(2, '0')}:00`;
+        wakingWindowBadge.textContent = `${startLabel}–${endLabel}`;
+
+        const startSec = prefs.wakeStartHour * 3600;
+        const endSec = prefs.wakeEndHour * 3600;
+        const totalWakingSec = Math.max(3600, endSec - startSec);
+
+        const elapsedWakingSec = Math.max(0, Math.min(totalWakingSec, secondsSinceMidnight - startSec));
+        const remainingWakingSec = Math.max(0, totalWakingSec - elapsedWakingSec);
+        const wakingPct = (elapsedWakingSec / totalWakingSec) * 100;
+
+        dayProgressFill.style.width = `${wakingPct.toFixed(3)}%`;
+
+        if (secondsSinceMidnight < startSec) {
+          const untilStartMins = Math.ceil((startSec - secondsSinceMidnight) / 60);
+          const uH = Math.floor(untilStartMins / 60);
+          const uM = untilStartMins % 60;
+          wakingStatsText.textContent = `STARTS IN ${uH}h ${uM}m · 0.0% ELAPSED`;
+        } else if (secondsSinceMidnight >= endSec) {
+          wakingStatsText.textContent = `0h 0m LEFT · 100.0% ELAPSED`;
+        } else {
+          const remTotalMins = Math.ceil(remainingWakingSec / 60);
+          const remH = Math.floor(remTotalMins / 60);
+          const remM = remTotalMins % 60;
+          wakingStatsText.textContent = `${remH}h ${String(remM).padStart(2, '0')}m LEFT · ${wakingPct.toFixed(1)}% ELAPSED`;
+        }
+      }
+
+      // --- Unified 60fps Master Loop (Drift-Free) ---
+      function masterLoop() {
+        const nowMs = Date.now();
+        const nowDate = new Date(nowMs);
+
+        // Update active countdown using exact wall-clock delta
+        if (isRunning) {
+          const diffMs = endTimestamp - nowMs;
+          remainingSeconds = Math.max(0, diffMs / 1000);
+          renderSector(remainingSeconds);
+          digitalDisplay.textContent = formatCountdown(remainingSeconds);
+
+          if (remainingSeconds <= 0) {
+            isRunning = false;
+            updateFocusUI();
+            handleTimerComplete();
+          }
+        }
+
+        // Update real-time clock, waking progress bar & week/month blocks
+        updateMacroRealtime(nowDate);
+
+        requestAnimationFrame(masterLoop);
+      }
+
+      // --- Event Listeners ---
+      startPauseBtn.addEventListener('click', () => {
+        if (isRunning) {
+          pauseTimer();
+        } else {
+          startTimer();
+        }
+      });
+
+      resetBtn.addEventListener('click', resetTimer);
+
+      presetBtns.forEach((btn) => {
+        btn.addEventListener('click', () => {
+          customMinutesInput.value = '';
+          setDurationMinutes(Number(btn.dataset.mins));
+        });
+      });
+
+      customMinutesInput.addEventListener('change', () => {
+        const val = parseInt(customMinutesInput.value, 10);
+        if (!isNaN(val) && val > 0) {
+          setDurationMinutes(val);
+        }
+      });
+
+      customMinutesInput.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter') customMinutesInput.blur();
+      });
+
+      decCustomBtn.addEventListener('click', () => {
+        const currentMins = Math.max(1, Math.round(totalSeconds / 60) - 5);
+        customMinutesInput.value = currentMins;
+        setDurationMinutes(currentMins);
+      });
+
+      incCustomBtn.addEventListener('click', () => {
+        const currentMins = Math.min(180, Math.round(totalSeconds / 60) + 5);
+        customMinutesInput.value = currentMins;
+        setDurationMinutes(currentMins);
+      });
+
+      toggleDigitsBtn.addEventListener('click', () => {
+        prefs.hideDigits = !prefs.hideDigits;
+        savePrefs();
+        updateFocusUI();
+      });
+
+      dismissBannerBtn.addEventListener('click', () => {
+        completeBanner.classList.add('hidden');
+        focusSection.classList.remove('pulse-complete');
+      });
+
+      // Settings Modal
+      function populateHourSelects() {
+        wakeStartSelect.innerHTML = '';
+        wakeEndSelect.innerHTML = '';
+        for (let h = 0; h <= 23; h++) {
+          wakeStartSelect.add(new Option(`${String(h).padStart(2, '0')}:00`, h));
+        }
+        for (let h = 1; h <= 24; h++) {
+          wakeEndSelect.add(new Option(h === 24 ? '24:00' : `${String(h).padStart(2, '0')}:00`, h));
+        }
+        wakeStartSelect.value = prefs.wakeStartHour;
+        wakeEndSelect.value = prefs.wakeEndHour;
+      }
+
+      openSettingsBtn.addEventListener('click', () => {
+        populateHourSelects();
+        settingsModal.classList.remove('hidden');
+        settingsModal.classList.add('flex');
+      });
+
+      closeSettingsBtn.addEventListener('click', () => {
+        settingsModal.classList.add('hidden');
+        settingsModal.classList.remove('flex');
+      });
+
+      settingsModal.addEventListener('click', (e) => {
+        if (e.target === settingsModal) {
+          settingsModal.classList.add('hidden');
+          settingsModal.classList.remove('flex');
+        }
+      });
+
+      saveSettingsBtn.addEventListener('click', () => {
+        const s = parseInt(wakeStartSelect.value, 10);
+        const e = parseInt(wakeEndSelect.value, 10);
+        prefs.wakeStartHour = s;
+        prefs.wakeEndHour = e > s ? e : Math.min(24, s + 1);
+        savePrefs();
+        settingsModal.classList.add('hidden');
+        settingsModal.classList.remove('flex');
+      });
+
+      testChimeBtn.addEventListener('click', () => {
+        playGentleChime();
+        if ('vibrate' in navigator) {
+          navigator.vibrate(150);
+        }
+      });
+
+      // --- Initialize App ---
+      buildDialTicks();
+      updatePresetHighlight(prefs.lastDurationMins);
+      if (![15, 25, 45, 60].includes(prefs.lastDurationMins)) {
+        customMinutesInput.value = prefs.lastDurationMins;
+      }
+      updateFocusUI();
+      if (wakeLockDesired) {
+        requestWakeLock();
+      }
+      requestAnimationFrame(masterLoop);
+    })();
+  </script>
+</body>
+</html>
